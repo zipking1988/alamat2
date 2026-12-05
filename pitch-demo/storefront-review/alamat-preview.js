@@ -13,7 +13,8 @@ if(!profiles.some(p=>p.email===seededEmail)){
  profiles.push({name:"Aina",email:seededEmail,addresses:[...(Array.isArray(old)?old:[]).filter(a=>a&&typeof a.street==="string"&&![sampleAddress.code,legacyHomeCode].includes(a.code)),sampleAddress]});
  writeProfiles();
 }
-let activeEmail=read(localStorage,sessionKey,null), candidate=null, creating=false, selected=null;
+let activeEmail=read(localStorage,sessionKey,null), candidate=null, selected=null;
+let checkoutAddress=null;
 function writeProfiles(){localStorage.setItem(accountsKey,JSON.stringify(profiles))}
 function active(){return profiles.find(p=>p.email===activeEmail)}
 function savedAddresses(person) {
@@ -26,7 +27,8 @@ function matchesTemiang(address){
    normalize(address[field])===normalize(temiang.address[field]));
 }
 function selectedWaypoint(){
- return matchesTemiang(selected) && selected.code===temiang.address.code ? temiang.waypoint : null;
+ return matchesTemiang(selected) && (selected===checkoutAddress || selected.code===temiang.address.code)
+   ? temiang.waypoint : null;
 }
 async function loadTemiangDemo() {
  const [data, riderDemo] = await Promise.all([readLocalDemoJson("temiang-demo.json"), loadTemiangRiderDemo()]);
@@ -51,34 +53,31 @@ function entry(){
  if(resident){
   const hasDemoHome=resident.email===seededEmail && resident.addresses.some(isDemoHome);
   const detail=hasDemoHome ? 'Alamat Code <code>'+escapeText(sampleAddress.code)+'</code>' : escapeText(resident.email);
-  screen("Use your Alamat account",'<p>Choose a delivery address for '+source.name+'.</p><div class="state"><strong>'+escapeText(resident.name)+'</strong><br>'+detail+'</div>'+button("Continue as "+resident.name,"addresses","primary")+button("Create a new account","register","secondary full"));return;
+  screen("Use your Alamat account",'<p>Choose a delivery address for '+source.name+'.</p><div class="state"><strong>'+escapeText(resident.name)+'</strong><br>'+detail+'</div>'+button("Continue as "+resident.name,"addresses","primary")+button("Enter a delivery address","checkout-address","secondary full"));return;
  }
- screen("Continue with Alamat",'<p>Sign in to choose a delivery address for <strong>'+source.name+'</strong>, or create an Alamat account.</p>'+button("Sign in","signin")+button("Create an account","register","secondary full"));
+ checkoutAddressForm();
 }
-function accountForm(isNew,draft={}){
- creating=isNew;
- const address=draft.addresses?.[0] ?? temiang?.address;
+function checkoutAddressForm(){
+ const address=checkoutAddress ?? temiang?.address;
  const pin=temiang?.waypoint;
- const email=draft.email ?? (isNew ? "" : seededEmail);
- const deliveryAddress=isNew ? `
-   <fieldset class="address-section wide">
-     <legend>Delivery address</legend>
-     <div class="form">
-       ${addressFields(address)}
-       ${pin ? `<p id="signup-pin" class="help wide"${matchesTemiang(address) ? "" : " hidden"}>Demo entrance pin · ${escapeText(pin.latitude)}, ${escapeText(pin.longitude)}</p>` : ""}
-     </div>
-   </fieldset>` : "";
- screen(isNew?"Create your Alamat account":"Sign in to Alamat",
-   '<p>'+(isNew?'Save a delivery address with your new account.':'Use your Alamat email for this checkout.')+'</p><form id="identity" class="form">'+
-   (isNew?input("Name","name",'required maxlength="55" autocomplete="given-name" value="'+escapeText(draft.name)+'"'):'')+
-   input("Email address","email",'required type="email" maxlength="120" autocomplete="email" value="'+escapeText(email)+'"'+(isNew?' placeholder="you@example.test"':''))+
-   deliveryAddress+
+ screen("Delivery address", `<form id="checkout-address" class="form">
+   ${addressFields(address)}
+   ${pin ? `<p id="checkout-pin" class="help wide"${matchesTemiang(address) ? "" : " hidden"}>Demo entrance pin · ${escapeText(pin.latitude)}, ${escapeText(pin.longitude)}</p>` : ""}
+   <p class="help wide">Use fictional details in this preview.</p>
+   <div role="alert" id="error" class="error wide"></div>
+   <button class="primary wide">Continue</button>
+ </form>${button("Use a saved address",active() ? "addresses" : "signin","textbutton")}`);
+}
+function signInForm(draft={}){
+ const email=draft.email ?? seededEmail;
+ screen("Sign in to Alamat",'<p>Use your Alamat email for this checkout.</p><form id="identity" class="form">'+
+   input("Email address","email",'required type="email" maxlength="120" autocomplete="email" value="'+escapeText(email)+'"')+
    '<p class="help wide">Use fictional details in this preview.</p><div role="alert" id="error" class="error wide"></div><button class="primary wide">Continue</button></form>'+
-   button(isNew?"Already have an account? Sign in":"Create an account",isNew?"signin":"register","textbutton"));
+   button("Enter a delivery address","checkout-address","textbutton"));
 }
 function verification(){
  screen("Verify your email",'<p>Continue as <strong>'+escapeText(candidate.email)+'</strong>.</p><form id="verify" class="form">'+input("Verification code","code",'inputmode="numeric" required maxlength="6" autocomplete="one-time-code"')+
-   '<p class="help wide">Planning preview · use <strong>123456</strong>.</p><div role="alert" id="error" class="error wide"></div><button class="primary wide">'+(creating?'Create account':'Sign in')+'</button></form>'+button("Back","back-identity","textbutton"));
+   '<p class="help wide">Planning preview · use <strong>123456</strong>.</p><div role="alert" id="error" class="error wide"></div><button class="primary wide">Sign in</button></form>'+button("Back","back-identity","textbutton"));
 }
 function addresses(msg=""){
  const person=active();
@@ -92,17 +91,28 @@ function addresses(msg=""){
      <span class="address"><b>${escapeText(address.label)}</b><small>${escapeText(addressText(address))}</small></span>
    </label>`).join("");
 
+ deliverySettings(`<div>
+   <fieldset class="saved-addresses">
+     <legend>Choose a delivery address</legend>
+     ${list || '<p class="help">Your address book is empty.</p>'}
+   </fieldset>
+   ${button("Add a new address","new",list ? "secondary full" : "primary")}
+   ${button("Use an Alamat Code","lookup","textbutton")}
+ </div>`,msg);
+}
+function checkoutSharing(){
+ selected=checkoutAddress;
+ deliverySettings(`<div>
+   <h2>Delivery address</h2>
+   <p class="address">${escapeText(addressText(checkoutAddress))}</p>
+   ${button("Edit address","checkout-address","textbutton")}
+ </div>`);
+}
+function deliverySettings(addressSummary,msg=""){
  screen("Delivery address and sharing", `<p>For your order at <strong>${source.name}</strong>.</p>
    ${msg ? `<div class="state" role="status">${escapeText(msg)}</div>` : ""}
    <div class="delivery-settings">
-     <div>
-       <fieldset class="saved-addresses">
-         <legend>Choose a delivery address</legend>
-         ${list || '<p class="help">Your address book is empty.</p>'}
-       </fieldset>
-       ${button("Add a new address","new",list ? "secondary full" : "primary")}
-       ${button("Use an Alamat Code","lookup","textbutton")}
-     </div>
+     ${addressSummary}
      <section class="delivery-sharing" aria-labelledby="delivery-sharing-title">
        <h2 id="delivery-sharing-title">Share for this order?</h2>
        <div id="rider-sharing-options"></div>
@@ -159,10 +169,13 @@ function renderSharingOptions(){
    ${streetView ? `<label class="scope"><input id="photo" type="checkbox" disabled><span><b>Share Street View photo</b><small>Include the Google Street View capture of house ${escapeText(streetView.houseNumber)}.</small></span></label>` : ""}` : gate ? `
    <label class="scope"><input id="entrance" type="checkbox" checked><span><b>Entrance and directions</b><small>Gate 28A and the approach from Lorong Laman Contoh.</small></span></label>` :
    '<p class="help">This address has no verified entrance or photo in the demo.</p>';
- options.innerHTML=`<section class="private-card" aria-label="Your saved address">
-     <div class="private-card-head"><strong>Saved address</strong><button type="button" class="private-toggle" data-action="private" aria-expanded="false" aria-controls="private-address">Show personal details</button></div>
+ const oneTime=selected===checkoutAddress;
+ const label=oneTime ? "Delivery address" : "Saved address";
+ const privacy=oneTime ? "Your full address stays private." : "Your full address, phone number and Alamat Code stay private.";
+ options.innerHTML=`<section class="private-card" aria-label="${label}">
+     <div class="private-card-head"><strong>${label}</strong><button type="button" class="private-toggle" data-action="private" aria-expanded="false" aria-controls="private-address">Show personal details</button></div>
      <div id="private-address" class="address" hidden></div>
-     <small>Your full address, phone number and Alamat Code stay private.</small>
+     <small>${privacy}</small>
    </section>
    <fieldset class="rider-permissions"><legend>Share with the rider</legend>${choices}</fieldset>
    <div class="rider-summary" role="status"><strong>Rider preview</strong><p id="rider-summary-text"></p></div>`;
@@ -208,7 +221,7 @@ document.addEventListener("change",event=>{
  }
 });
 function approve(){
- if(!selected||!active()||!checkoutIsPending())return;
+ if(!selected||(selected!==checkoutAddress&&!active())||!checkoutIsPending())return;
  const ref=uid();
  const entranceApproved = document.querySelector("#entrance")?.checked === true;
  const gateFixture = entranceApproved && isGateFixture();
@@ -226,9 +239,9 @@ function approve(){
 document.addEventListener("click",e=>{
  const b=e.target.closest("[data-action]");if(!b)return;
  switch(b.dataset.action){
-  case "signin":accountForm(false);break;
-  case "register":accountForm(true);break;
-  case "back-identity":accountForm(creating,candidate);break;
+  case "signin":signInForm();break;
+  case "checkout-address":checkoutAddressForm();break;
+  case "back-identity":signInForm(candidate);break;
   case "addresses":addresses();break;
   case "new":formAddress();break;
   case "lookup":lookup();break;
@@ -237,37 +250,27 @@ document.addEventListener("click",e=>{
  }
 });
 document.addEventListener("input",event=>{
- const fieldset=event.target.closest("#identity .address-section");
- const pin=fieldset?.querySelector("#signup-pin");
- if(pin)pin.hidden=!matchesTemiang(Object.fromEntries(new FormData(fieldset.form)));
+ const form=event.target.closest("#checkout-address");
+ const pin=form?.querySelector("#checkout-pin");
+ if(pin)pin.hidden=!matchesTemiang(Object.fromEntries(new FormData(form)));
 });
 document.addEventListener("submit",e=>{
  e.preventDefault();const form=e.target,fd=new FormData(form);
  const values=Object.fromEntries([...fd].map(([k,v])=>[k,String(v).trim()]));
+ if(form.id==="checkout-address"){
+   const {street,unit,postcode,city,state:region}=values;
+   if(!street||!city){error("Enter a street address and city.");return}
+   checkoutAddress={label:"Delivery address",street,unit,postcode,city,state:region};
+   checkoutSharing();return;
+ }
  if(form.id==="identity"){
-   const email=values.email.toLowerCase();const found=profiles.find(p=>p.email===email);
-   if(creating&&found){error("This email already has a demo account. Choose Sign in.");return}
-   if(!creating&&!found){error("This email has no demo account yet. Choose Create an account.");return}
-   candidate=found;
-   if(creating){
-     const {name,street,unit,postcode,city,state:region}=values;
-     if(!name){error("Enter your name.");return}
-     if(!street || !city){error("Enter a street address and city.");return}
-     const address={street,unit,postcode,city,state:region};
-     const firstAddress=matchesTemiang(address)
-       ? {...address,label:temiang.address.label,code:temiang.address.code}
-       : {...address,label:"Home",code:"ALM-"+uid().slice(0,8).toUpperCase()};
-     candidate={name,email,addresses:[firstAddress]};
-   }
+   const email=values.email.toLowerCase();
+   candidate=profiles.find(p=>p.email===email);
+   if(!candidate){error("This email has no demo account. You can enter a delivery address instead.");return}
    verification();return;
  }
  if(form.id==="verify"){
    if(values.code!=="123456"){error("Enter the six-digit preview code shown above.");return}
-   if(creating){
-     profiles.push(candidate);
-     writeProfiles();
-     selected=candidate.addresses[0];
-   }
    activeEmail=candidate.email;localStorage.setItem(sessionKey,JSON.stringify(activeEmail));addresses();return;
  }
  if(!active()){entry();return}
