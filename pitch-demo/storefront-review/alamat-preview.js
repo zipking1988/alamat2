@@ -3,13 +3,14 @@ const query=new URLSearchParams(location.hash.slice(1)), shopId=query.get("shop"
 const source=Object.hasOwn(stores,shopId)?stores[shopId]:null;
 const state=query.get("state"), root=document.querySelector("#screen"), back=document.querySelector("#back");
 const seededEmail="aina@example.test";
-const sampleAddress={label:"Home",street:"28A Jalan Laman Contoh 3, Taman Laman Contoh",unit:"",postcode:"43000",city:"Kajang",state:"Selangor",notes:"Approach gate 28A via Lorong Laman Contoh.",code:"ALM-28A"};
+const legacyHomeCode="ALM-28A";
+const sampleAddress={label:"Home",street:"28A Jalan Laman Contoh 3, Taman Laman Contoh",unit:"",postcode:"43000",city:"Kajang",state:"Selangor",notes:"Approach gate 28A via Lorong Laman Contoh.",code:"ALM-28"};
 const accountsKey="alamat.connect.profiles.v1", sessionKey="alamat.connect.demo-session.v1";
 let temiang;
 let profiles=read(localStorage,accountsKey,[]);
 if(!profiles.some(p=>p.email===seededEmail)){
  const old=read(localStorage,"alamat.preview.addressbook.aina.v1",[]);
- profiles.push({name:"Aina",email:seededEmail,addresses:[...(Array.isArray(old)?old:[]).filter(a=>a&&typeof a.street==="string"&&a.code!==sampleAddress.code),sampleAddress]});
+ profiles.push({name:"Aina",email:seededEmail,addresses:[...(Array.isArray(old)?old:[]).filter(a=>a&&typeof a.street==="string"&&![sampleAddress.code,legacyHomeCode].includes(a.code)),sampleAddress]});
  writeProfiles();
 }
 let activeEmail=read(localStorage,sessionKey,null), candidate=null, creating=false, selected=null;
@@ -42,7 +43,9 @@ function error(message){document.querySelector("#error").textContent=message}
 function entry(){
  const resident=active();
  if(resident){
-  screen("Use your Alamat account",'<p>Choose a delivery address for '+source.name+'.</p><div class="state"><strong>'+escapeText(resident.name)+'</strong><br>'+escapeText(resident.email)+'</div>'+button("Continue as "+resident.name,"addresses","primary")+button("Use another account","switch","secondary full"));return;
+  const hasDemoHome=resident.email===seededEmail && resident.addresses.some(isDemoHome);
+  const detail=hasDemoHome ? 'Alamat Code <code>'+escapeText(sampleAddress.code)+'</code>' : escapeText(resident.email);
+  screen("Use your Alamat account",'<p>Choose a delivery address for '+source.name+'.</p><div class="state"><strong>'+escapeText(resident.name)+'</strong><br>'+detail+'</div>'+button("Continue as "+resident.name,"addresses","primary")+button("Create a new account","register","secondary full"));return;
  }
  screen("Continue with Alamat",'<p>Sign in to choose a delivery address for <strong>'+source.name+'</strong>, or create an Alamat account.</p>'+button("Sign in","signin")+button("Create an account","register","secondary full"));
 }
@@ -100,11 +103,19 @@ function formAddress(){
    '<label class="field wide">Rider directions (optional)<textarea name="notes" maxlength="240" rows="2" placeholder="Which gate should the rider use?"></textarea></label><div id="error" role="alert" class="error wide"></div><button class="primary wide">Save to Alamat</button></form>'+button("Back to addresses","addresses","textbutton"));
 }
 function lookup(){
- screen("Use an Alamat Code",'<p>Select a saved address in your account by its code.</p><form id="code-search" class="form">'+input("Alamat Code","code",'required placeholder="ALM-28A"')+'<div id="error" role="alert" class="error wide"></div><button class="primary wide">Find address</button></form>'+button("Back to addresses","addresses","textbutton"));
+ const example=activeEmail===seededEmail ? sampleAddress.code : "";
+ const fieldOptions=example ? 'required placeholder="'+escapeText(example)+'"' : "required";
+ screen("Use an Alamat Code",'<p>Select a saved address in your account by its code.</p><form id="code-search" class="form">'+input("Alamat Code","code",fieldOptions)+'<div id="error" role="alert" class="error wide"></div><button class="primary wide">Find address</button></form>'+button("Back to addresses","addresses","textbutton"));
+}
+function isDemoHome(address){
+ return address && Object.entries(sampleAddress).every(([field,value])=>
+   field==="code" ? address.code===value || address.code===legacyHomeCode : address[field]===value);
 }
 function isGateFixture(){
- return activeEmail===seededEmail && selected &&
-   Object.keys(sampleAddress).every(field=>selected[field]===sampleAddress[field]);
+ return activeEmail===seededEmail && isDemoHome(selected);
+}
+function addressCode(address){
+ return activeEmail===seededEmail && isDemoHome(address) ? sampleAddress.code : address?.code;
 }
 function checkoutIsPending(){
  return source && state && state===read(sessionStorage,merchantSessionKey(shopId),{})?.pending;
@@ -138,7 +149,7 @@ function togglePrivateDetails(control){
  const opening=details.hidden;
  details.replaceChildren();
  if(opening){
-   for(const text of [selected.label,addressText(selected),selected.notes,selected.code].filter(Boolean)){
+   for(const text of [selected.label,addressText(selected),selected.notes,addressCode(selected)].filter(Boolean)){
      const row=document.createElement("p");
      row.textContent=text;
      details.append(row);
@@ -194,7 +205,6 @@ document.addEventListener("click",e=>{
   case "signin":accountForm(false);break;
   case "register":accountForm(true);break;
   case "back-identity":accountForm(creating);break;
-  case "switch":selected=null;activeEmail=null;localStorage.removeItem(sessionKey);entry();break;
   case "addresses":addresses();break;
   case "new":formAddress();break;
   case "lookup":lookup();break;
@@ -226,7 +236,9 @@ document.addEventListener("submit",e=>{
    writeProfiles();addresses("Address saved to your Alamat account.");return;
  }
  if(form.id==="code-search"){
-   const address=savedAddresses(active()).find(a=>a.code.toUpperCase()===values.code.toUpperCase());
+   const code=values.code.toUpperCase();
+   const match=activeEmail===seededEmail && code===legacyHomeCode ? sampleAddress.code : code;
+   const address=savedAddresses(active()).find(a=>String(addressCode(a) ?? "").toUpperCase()===match);
    if(!address){error("That code is unavailable in this address book.");return}
    selected=address;
    addresses();

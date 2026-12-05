@@ -92,18 +92,15 @@ function checkout(message="", { editingManualAddress=false }={}){
      (a.manual?button("Edit address","manual","secondary"):"")+
      button("Change delivery address","change","secondary")+
      button("Place order · "+money(total()),"place","primary spaced full");
- }else if(shopId==="pasargo"){
-   delivery = `<div class="pg-address-options">
+ }else{
+   delivery = `<div class="checkout-address-options">
      <p id="checkout-alamat-help">Choose a saved address or add a new one in Alamat.</p>
-     <button type="button" class="pg-alamat-button" data-action="connect" aria-label="Use Alamat" aria-describedby="checkout-alamat-help">
-       Use <span class="pg-alamat-wordmark">alamat.</span>
+     <button type="button" class="checkout-alamat-button" data-action="connect" aria-label="Use Alamat" aria-describedby="checkout-alamat-help">
+       Use <span class="checkout-alamat-wordmark">alamat.</span>
      </button>
-     <div class="pg-address-divider">Or enter your address</div>
+     <div class="checkout-address-divider">Or enter your address</div>
      ${manualAddressForm()}
    </div>`;
- }else{
-   delivery='<button class="choice" data-action="connect"><span><strong>Use Alamat</strong><small>Choose a saved address or add a new one.</small></span><b aria-hidden="true">↗</b></button>'+
-     '<button class="choice" data-action="manual"><span><strong>Enter address manually</strong><small>For this order only.</small></span><b aria-hidden="true">›</b></button>';
  }
  show("Checkout", `<div class="checkoutgrid checkout-address-grid">
    <section class="panel checkout-address" aria-labelledby="checkout-address-title">
@@ -156,22 +153,14 @@ function receive(){
  localStorage.removeItem(checkoutApprovalKey(shopId,state));
  save();checkout("You returned from Alamat. Your bag is saved.");
 }
-function manual(){
- if(shopId==="pasargo"){
-   checkout("", { editingManualAddress:true });
-   return;
- }
- show("Delivery address", manualAddressForm());
-}
 function manualAddressForm(){
- const inline=shopId==="pasargo";
  const saved=data.shipping?.manual;
  const value=name=>escapeText(saved?.[name] || "");
  const label=saved?.label || "Home";
  const labelChoices=["Home","Work","Other"];
  const tag=labelChoices.includes(label)?label:"Other";
- const back=!inline || saved ? button("Back to checkout","checkout","textbutton") : "";
- return `<form id="manual-form" class="${inline ? "manual-address" : "panel manual-address"}">
+ const back=saved ? button("Back to checkout","checkout","textbutton") : "";
+ return `<form id="manual-form" class="manual-address">
    <fieldset class="address-section"><legend>Contact</legend>
      <div class="address-fields">
        <label class="field">Recipient name (optional)<input name="recipient" autocomplete="name" maxlength="70" value="${value("recipient")}"></label>
@@ -286,7 +275,7 @@ document.addEventListener("click",e=>{
   case "checkout":checkout();break;
   case "change":clearDelivery();save();checkout();break;
   case "connect":startConnect();break;
-  case "manual":manual();break;
+  case "manual":checkout("", { editingManualAddress:true });break;
   case "place":confirm(b);break;
   case "receipt":showReceipt();break;
  }
