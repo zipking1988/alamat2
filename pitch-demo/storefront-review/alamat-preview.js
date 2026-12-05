@@ -19,8 +19,14 @@ function active(){return profiles.find(p=>p.email===activeEmail)}
 function savedAddresses(person) {
  return temiang && person.email === seededEmail ? [temiang.address, ...person.addresses] : person.addresses;
 }
-function selectedWaypoint() {
- return temiang && selected === temiang.address && activeEmail === seededEmail ? temiang.waypoint : null;
+function matchesTemiang(address){
+ if(!temiang || !address)return false;
+ const normalize=value=>String(value ?? "").toLowerCase().replace(/[\s,]+/g," ").trim();
+ return ["street","unit","postcode","city","state"].every(field=>
+   normalize(address[field])===normalize(temiang.address[field]));
+}
+function selectedWaypoint(){
+ return matchesTemiang(selected) && selected.code===temiang.address.code ? temiang.waypoint : null;
 }
 async function loadTemiangDemo() {
  const [data, riderDemo] = await Promise.all([readLocalDemoJson("temiang-demo.json"), loadTemiangRiderDemo()]);
@@ -49,11 +55,24 @@ function entry(){
  }
  screen("Continue with Alamat",'<p>Sign in to choose a delivery address for <strong>'+source.name+'</strong>, or create an Alamat account.</p>'+button("Sign in","signin")+button("Create an account","register","secondary full"));
 }
-function accountForm(isNew){
+function accountForm(isNew,draft={}){
  creating=isNew;
- screen(isNew?"Create your Alamat account":"Sign in to Alamat",'<p>'+(isNew?'Save addresses for future deliveries.':'Use your Alamat email for this checkout.')+'</p><form id="identity" class="form">'+
-   (isNew?input("Name","name",'required maxlength="55" autocomplete="given-name"'):'')+
-   input("Email address","email",'required type="email" maxlength="120" autocomplete="email" '+(isNew?'placeholder="you@example.test"':'value="aina@example.test"'))+
+ const address=draft.addresses?.[0] ?? temiang?.address;
+ const pin=temiang?.waypoint;
+ const email=draft.email ?? (isNew ? "" : seededEmail);
+ const deliveryAddress=isNew ? `
+   <fieldset class="address-section wide">
+     <legend>Delivery address</legend>
+     <div class="form">
+       ${addressFields(address)}
+       ${pin ? `<p id="signup-pin" class="help wide"${matchesTemiang(address) ? "" : " hidden"}>Demo entrance pin · ${escapeText(pin.latitude)}, ${escapeText(pin.longitude)}</p>` : ""}
+     </div>
+   </fieldset>` : "";
+ screen(isNew?"Create your Alamat account":"Sign in to Alamat",
+   '<p>'+(isNew?'Save a delivery address with your new account.':'Use your Alamat email for this checkout.')+'</p><form id="identity" class="form">'+
+   (isNew?input("Name","name",'required maxlength="55" autocomplete="given-name" value="'+escapeText(draft.name)+'"'):'')+
+   input("Email address","email",'required type="email" maxlength="120" autocomplete="email" value="'+escapeText(email)+'"'+(isNew?' placeholder="you@example.test"':''))+
+   deliveryAddress+
    '<p class="help wide">Use fictional details in this preview.</p><div role="alert" id="error" class="error wide"></div><button class="primary wide">Continue</button></form>'+
    button(isNew?"Already have an account? Sign in":"Create an account",isNew?"signin":"register","textbutton"));
 }
@@ -92,14 +111,19 @@ function addresses(msg=""){
    </div>`);
  renderSharingOptions();
 }
+function addressFields(address={}){
+ const value=field=>escapeText(address[field] ?? "");
+ return input("Street address","street",'required maxlength="180" autocomplete="address-line1" value="'+value("street")+'"')+
+   input("Unit or floor (optional)","unit",'maxlength="60" autocomplete="address-line2" value="'+value("unit")+'"')+
+   '<label class="field">Postcode<input name="postcode" required pattern="[0-9]{5}" maxlength="5" title="Enter a five-digit postcode" inputmode="numeric" autocomplete="postal-code" value="'+value("postcode")+'"></label>'+
+   '<label class="field">City<input name="city" required maxlength="70" autocomplete="address-level2" value="'+value("city")+'"></label>'+
+   '<label class="field wide">State or federal territory<select name="state" required autocomplete="address-level1"><option value="">Choose a state or territory</option>'+
+   states.map(s=>'<option'+(s===address.state?' selected':'')+'>'+s+'</option>').join("")+'</select></label>';
+}
 function formAddress(){
  screen("Add a new address",'<p>Save this address in your Alamat account.</p><form id="address" class="form">'+
    input("Address label","label",'required maxlength="40" placeholder="Home or Office"')+
-   input("Street address","street",'required maxlength="180" autocomplete="address-line1"')+
-   input("Unit or floor (optional)","unit",'maxlength="60" autocomplete="address-line2"')+
-   '<label class="field">Postcode<input name="postcode" required pattern="[0-9]{5}" maxlength="5" title="Enter a five-digit postcode" inputmode="numeric" autocomplete="postal-code"></label>'+
-   '<label class="field">City<input name="city" required maxlength="70" autocomplete="address-level2"></label>'+
-   '<label class="field wide">State or federal territory<select name="state" required autocomplete="address-level1"><option value="">Choose a state or territory</option>'+states.map(s=>'<option>'+s+'</option>').join("")+'</select></label>'+
+   addressFields()+
    '<label class="field wide">Rider directions (optional)<textarea name="notes" maxlength="240" rows="2" placeholder="Which gate should the rider use?"></textarea></label><div id="error" role="alert" class="error wide"></div><button class="primary wide">Save to Alamat</button></form>'+button("Back to addresses","addresses","textbutton"));
 }
 function lookup(){
@@ -204,13 +228,18 @@ document.addEventListener("click",e=>{
  switch(b.dataset.action){
   case "signin":accountForm(false);break;
   case "register":accountForm(true);break;
-  case "back-identity":accountForm(creating);break;
+  case "back-identity":accountForm(creating,candidate);break;
   case "addresses":addresses();break;
   case "new":formAddress();break;
   case "lookup":lookup();break;
   case "private":togglePrivateDetails(b);break;
   case "approve":approve();break;
  }
+});
+document.addEventListener("input",event=>{
+ const fieldset=event.target.closest("#identity .address-section");
+ const pin=fieldset?.querySelector("#signup-pin");
+ if(pin)pin.hidden=!matchesTemiang(Object.fromEntries(new FormData(fieldset.form)));
 });
 document.addEventListener("submit",e=>{
  e.preventDefault();const form=e.target,fd=new FormData(form);
@@ -219,12 +248,26 @@ document.addEventListener("submit",e=>{
    const email=values.email.toLowerCase();const found=profiles.find(p=>p.email===email);
    if(creating&&found){error("This email already has a demo account. Choose Sign in.");return}
    if(!creating&&!found){error("This email has no demo account yet. Choose Create an account.");return}
-   if(creating&&!values.name){error("Enter your name.");return}
-   candidate=found||{name:values.name,email,addresses:[]};verification();return;
+   candidate=found;
+   if(creating){
+     const {name,street,unit,postcode,city,state:region}=values;
+     if(!name){error("Enter your name.");return}
+     if(!street || !city){error("Enter a street address and city.");return}
+     const address={street,unit,postcode,city,state:region};
+     const firstAddress=matchesTemiang(address)
+       ? {...address,label:temiang.address.label,code:temiang.address.code}
+       : {...address,label:"Home",code:"ALM-"+uid().slice(0,8).toUpperCase()};
+     candidate={name,email,addresses:[firstAddress]};
+   }
+   verification();return;
  }
  if(form.id==="verify"){
    if(values.code!=="123456"){error("Enter the six-digit preview code shown above.");return}
-   if(creating){profiles.push(candidate);writeProfiles()}
+   if(creating){
+     profiles.push(candidate);
+     writeProfiles();
+     selected=candidate.addresses[0];
+   }
    activeEmail=candidate.email;localStorage.setItem(sessionKey,JSON.stringify(activeEmail));addresses();return;
  }
  if(!active()){entry();return}
